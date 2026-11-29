@@ -391,7 +391,7 @@ Teste a API:
 
 Resposta esperada:
 
-    {"status":"ok","version":"1.6.2"}
+    {"status":"ok","version":"1.6.3"}
 
 Teste o redirecionamento HTTP para HTTPS:
 

@@ -9,7 +9,7 @@
 set -Eeuo pipefail
 
 REPO_SLUG="${NEXUS_REPO_SLUG:-eunomar/nexus-iptv-panel}"
-VERSION="${NEXUS_VERSION:-v1.6.2}"
+VERSION="${NEXUS_VERSION:-v1.6.3}"
 INSTALL_DIR="${NEXUS_INSTALL_DIR:-/opt/nexus-iptv}"
 DOMAIN="${NEXUS_DOMAIN:-}"
 ACME_EMAIL="${NEXUS_ACME_EMAIL:-}"
@@ -55,7 +55,7 @@ done
 
 [[ $EUID -eq 0 ]] || die "Execute como root: sudo bash install.sh --domain SEU-DOMINIO"
 [[ "$REPO_SLUG" != "__REPO_SLUG__" ]] || REPO_SLUG="eunomar/nexus-iptv-panel"
-[[ "$VERSION" != "__VERSION__" ]] || VERSION="v1.6.2"
+[[ "$VERSION" != "__VERSION__" ]] || VERSION="v1.6.3"
 
 if [[ -z "$DOMAIN" ]]; then
   printf 'Informe o domínio já apontado para esta VPS (ex.: iptv.seudominio.com): '
@@ -155,14 +155,107 @@ ok "Docker disponível: $(docker --version | cut -d, -f1)"
 # ------------------------------------------------------------------ arquivos
 mkdir -p "$INSTALL_DIR"
 cd "$INSTALL_DIR"
-RAW_BASE="https://raw.githubusercontent.com/${REPO_SLUG}/${VERSION}"
-fetch() {
-  local name="$1"
-  info "Baixando $name..."
-  curl -fsSL --retry 3 --retry-delay 2 "$RAW_BASE/$name" -o "$INSTALL_DIR/$name"
+info "Criando arquivos de deploy..."
+
+cat > "$INSTALL_DIR/docker-compose.ghcr.yml" <<'YAML'
+name: nexus-iptv
+
+# Instalação com imagens prontas publicadas no GitHub Container Registry.
+# Use o install.sh para gerar o .env e preencher BACKEND_IMAGE/FRONTEND_IMAGE.
+
+services:
+  backend:
+    image: ${BACKEND_IMAGE:?Defina BACKEND_IMAGE no .env}
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+      DATABASE_URL: ${DATABASE_URL:-sqlite:////data/iptv.db}
+      SECRET_KEY: ${SECRET_KEY:?Defina SECRET_KEY no arquivo .env}
+      PASSWORD_ENCRYPTION_KEY: ${PASSWORD_ENCRYPTION_KEY:-}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Defina ADMIN_PASSWORD no arquivo .env}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      STREAM_MODE: ${STREAM_MODE:-redirect}
+      ACCESS_LOG_RETENTION_DAYS: ${ACCESS_LOG_RETENTION_DAYS:-30}
+      TIMEZONE: ${TIMEZONE:-America/Sao_Paulo}
+      MEDIA_STORAGE_DIR: ${MEDIA_STORAGE_DIR:-/data/media}
+      MAX_MEDIA_UPLOAD_MB: ${MAX_MEDIA_UPLOAD_MB:-512}
+      MEDIA_PLAYLIST_USER_AGENT: "${MEDIA_PLAYLIST_USER_AGENT:-IPTV Smarters/1.0 (Linux; Android 10) ExoPlayer/2.11.4}"
+      MEDIA_SCHEDULER_ENABLED: ${MEDIA_SCHEDULER_ENABLED:-true}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+    volumes:
+      - iptv-data:/data
+    expose:
+      - "8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  frontend:
+    image: ${FRONTEND_IMAGE:?Defina FRONTEND_IMAGE no .env}
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${APP_PORT:-8080}:80"
+    security_opt:
+      - no-new-privileges:true
+
+  caddy:
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    depends_on:
+      frontend:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${DOMAIN:?Defina DOMAIN no arquivo .env}
+      ACME_EMAIL: ${ACME_EMAIL:-admin@localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  iptv-data:
+  caddy-data:
+  caddy-config:
+YAML
+
+cat > "$INSTALL_DIR/Caddyfile" <<'CADDY'
+{
+    email {$ACME_EMAIL}
 }
-fetch docker-compose.ghcr.yml
-fetch Caddyfile
+
+{$DOMAIN} {
+    encode zstd gzip
+
+    reverse_proxy frontend:80 {
+        header_up X-Real-IP {remote_host}
+    }
+
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        -Server
+    }
+}
+CADDY
 
 if [[ -f "$INSTALL_DIR/.env" && $UPGRADE -eq 0 ]]; then
   die "Já existe uma instalação em $INSTALL_DIR. Use --upgrade para atualizar preservando os dados."

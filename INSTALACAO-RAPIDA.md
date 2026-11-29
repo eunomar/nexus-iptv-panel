@@ -67,7 +67,7 @@ As credenciais ficam também em `/root/nexus-iptv-credentials.txt`.
 - verifica se o domínio resolve para o IPv4 desta VPS;
 - verifica se as portas 80/443 estão livres;
 - instala Docker e Docker Compose se necessário;
-- baixa `docker-compose.ghcr.yml` e `Caddyfile` da tag da release;
+- cria localmente o `docker-compose.ghcr.yml` e o `Caddyfile` embutidos no instalador;
 - baixa as imagens do GHCR;
 - gera `.env` com permissão `600`;
 - configura `DOMAIN` e `PUBLIC_BASE_URL`;
@@ -96,14 +96,14 @@ containers, o instalador tenta fazer um backup SQLite em `/data`.
 3. Crie uma tag de release, por exemplo:
 
    ```bash
-   git tag v1.6.2
-   git push origin v1.6.2
+   git tag v1.6.3
+   git push origin v1.6.3
    ```
 
 4. O workflow `.github/workflows/release.yml` irá:
    - rodar o build das imagens;
-   - publicar `ghcr.io/eunomar/nexus-iptv-backend:v1.6.2`;
-   - publicar `ghcr.io/eunomar/nexus-iptv-frontend:v1.6.2`;
+   - publicar `ghcr.io/eunomar/nexus-iptv-backend:v1.6.3`;
+   - publicar `ghcr.io/eunomar/nexus-iptv-frontend:v1.6.3`;
    - gerar o asset `install.sh` com repositório e versão já preenchidos;
    - criar a release no GitHub.
 
@@ -143,11 +143,11 @@ evolução separada.
 
 ## Imagens e versões
 
-O `install.sh` usa a tag da própria release. Exemplo para `v1.6.2`:
+O `install.sh` usa a tag da própria release. Exemplo para `v1.6.3`:
 
 ```text
-ghcr.io/eunomar/nexus-iptv-backend:v1.6.2
-ghcr.io/eunomar/nexus-iptv-frontend:v1.6.2
+ghcr.io/eunomar/nexus-iptv-backend:v1.6.3
+ghcr.io/eunomar/nexus-iptv-frontend:v1.6.3
 ```
 
 As imagens também recebem `latest`. O instalador não compila nada na VPS.
