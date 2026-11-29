@@ -290,18 +290,18 @@ if [[ $UPGRADE -eq 1 && -f "$INSTALL_DIR/.env" ]]; then
   fi
   ADMIN_PASSWORD=""
 else
-  info "Gerando segredos e credenciais iniciais..."
+  info "Gerando segredos e definindo credenciais iniciais admin/admin..."
   SECRET_KEY="$(openssl rand -hex 32)"
   PASSWORD_ENCRYPTION_KEY="$(openssl rand -hex 32)"
-  ADMIN_PASSWORD="$(openssl rand -hex 16)"
-  [[ ${#ADMIN_PASSWORD} -ge 16 ]] || die "Não foi possível gerar a senha do admin."
+  ADMIN_USERNAME="admin"
+  ADMIN_PASSWORD="admin"
   umask 077
   cat > "$INSTALL_DIR/.env" <<EOF
 APP_PORT=8080
 BIND_ADDRESS=127.0.0.1
 
 SECRET_KEY=$SECRET_KEY
-ADMIN_USERNAME=admin
+ADMIN_USERNAME=$ADMIN_USERNAME
 ADMIN_PASSWORD=$ADMIN_PASSWORD
 PASSWORD_ENCRYPTION_KEY=$PASSWORD_ENCRYPTION_KEY
 
@@ -313,7 +313,7 @@ ACCESS_LOG_RETENTION_DAYS=30
 
 MEDIA_STORAGE_DIR=/data/media
 MAX_MEDIA_UPLOAD_MB=512
-MEDIA_PLAYLIST_USER_AGENT=IPTV Smarters/1.0 (Linux; Android 10) ExoPlayer/2.11.4
+MEDIA_PLAYLIST_USER_AGENT="IPTV Smarters/1.0 (Linux; Android 10) ExoPlayer/2.11.4"
 MEDIA_SCHEDULER_ENABLED=true
 
 DOMAIN=$DOMAIN
@@ -362,27 +362,59 @@ ok "Instalação concluída: $(cat /tmp/nexus-health.json)"
 printf '\n%sAcesso ao painel:%s https://%s/login\n' "$GREEN" "$NC" "$DOMAIN"
 
 if [[ $UPGRADE -eq 0 ]]; then
+  # Garante admin/admin mesmo se o volume já tiver um admin de instalação anterior.
+  "${COMPOSE[@]}" exec -T \
+    -e DEFAULT_ADMIN_USER="$ADMIN_USERNAME" \
+    -e DEFAULT_ADMIN_PASSWORD="$ADMIN_PASSWORD" \
+    backend python - <<'PY' || warn "Não foi possível confirmar o admin inicial; use a tela de login ou redefina manualmente."
+import os
+from app.database import SessionLocal
+from app.models import AdminUser
+from app.security import hash_password
+
+username = (os.environ.get("DEFAULT_ADMIN_USER") or "admin").strip() or "admin"
+password = os.environ["DEFAULT_ADMIN_PASSWORD"]
+
+with SessionLocal() as db:
+    user = db.query(AdminUser).filter(AdminUser.username == username).first()
+    if user is None:
+        user = AdminUser(
+            username=username,
+            password_hash=hash_password(password),
+            role="admin",
+            full_name="Administrador",
+            is_active=True,
+        )
+        db.add(user)
+    else:
+        user.password_hash = hash_password(password)
+        user.is_active = True
+    db.commit()
+PY
   CRED_FILE="/root/nexus-iptv-credentials.txt"
   umask 077
   cat > "$CRED_FILE" <<EOF
 Nexus IPTV - credenciais iniciais
 URL: https://$DOMAIN/login
 Usuário: admin
-Senha: $ADMIN_PASSWORD
-Gerado em: $(date -u +%Y-%m-%dT%H:%M:%SZ)
-Altere a senha em Configurações após o primeiro login.
+Senha: admin
+Criado em: $(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+ATENÇÃO: esta é uma senha padrão. Troque imediatamente em Configurações → Alterar senha.
 EOF
   chmod 600 "$CRED_FILE"
+  printf '\n%sATENÇÃO: usuário e senha iniciais são admin/admin.%s\n' "$YELLOW" "$NC"
+  printf '%sTroque a senha imediatamente após o primeiro login.%s\n\n' "$YELLOW" "$NC"
   printf '%sUsuário:%s admin\n' "$GREEN" "$NC"
-  printf '%sSenha inicial:%s %s\n' "$GREEN" "$NC" "$ADMIN_PASSWORD"
+  printf '%sSenha inicial:%s admin\n' "$GREEN" "$NC"
   printf 'Credenciais salvas em: %s\n' "$CRED_FILE"
-  printf '\nGuarde a senha e o arquivo .env. O PASSWORD_ENCRYPTION_KEY não pode ser trocado depois.\n'
+  printf '\nGuarde o arquivo .env. O PASSWORD_ENCRYPTION_KEY não pode ser trocado depois.\n'
 else
   printf 'Atualização concluída sem alterar as credenciais existentes.\n'
 fi
 
 printf '\nPróximos passos:\n'
-printf '  1. Acesse https://%s/login e troque a senha.\n' "$DOMAIN"
+printf '  1. Acesse https://%s/login com admin/admin e troque a senha imediatamente.\n' "$DOMAIN"
 printf '  2. Configure a fonte de canais/filmes no painel.\n'
 printf '  3. Mantenha o DNS direto (Cloudflare DNS only) para renovações do certificado.\n'
 printf '\nPara diagnóstico: cd %s && docker compose --env-file .env -f docker-compose.ghcr.yml ps\n' "$INSTALL_DIR"

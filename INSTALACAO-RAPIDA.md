@@ -1,7 +1,7 @@
 # Instalação rápida — GitHub + GHCR
 
 Este é o fluxo de uma linha para o cliente final. O instalador baixa imagens
-prontas do GHCR, gera os segredos e a senha do admin, configura o Caddy/HTTPS e
+prontas do GHCR, gera os segredos e define o login inicial admin/admin, configura o Caddy/HTTPS e
 sobe o painel. A pessoa que instala informa apenas o domínio.
 
 ## Pré-requisitos do cliente
@@ -44,21 +44,17 @@ A primeira forma é mais segura: permite revisar o script antes de executar.
 --skip-dns-check       ignora a validação de DNS (não recomendado)
 ```
 
-O cliente não precisa informar senha, chaves, e-mail ou Docker. O script gera:
-
-- `SECRET_KEY`;
-- `PASSWORD_ENCRYPTION_KEY`;
-- senha inicial do usuário `admin`.
-
-No final ele mostra:
+O cliente não precisa informar senha, chaves, e-mail ou Docker. O script gera
+`SECRET_KEY` e `PASSWORD_ENCRYPTION_KEY` e define as credenciais iniciais:
 
 ```text
-https://iptv.seudominio.com/login
 Usuário: admin
-Senha: <gerada>
+Senha: admin
 ```
 
-As credenciais ficam também em `/root/nexus-iptv-credentials.txt`.
+No final ele mostra a URL e um aviso destacado para trocar a senha
+imediatamente em **Configurações → Alterar senha**. As credenciais também
+ficam em `/root/nexus-iptv-credentials.txt`.
 
 ## O que o instalador faz
 
