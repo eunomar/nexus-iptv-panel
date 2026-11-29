@@ -1,0 +1,765 @@
+===============================================================================
+NEXUS IPTV - INSTALACAO COMPLETA EM VPS LINUX
+Ubuntu 22.04/24.04 ou Debian 12
+Docker + Caddy + HTTPS + Dominio + Clientes/Testes
+Atualizado em 29/11/2026
+===============================================================================
+
+Este guia instala o painel do zero, configura o dominio com HTTPS automatico
+e mostra exatamente onde o dominio aparece ao criar um cliente ou um teste.
+
+IMPORTANTE
+----------
+Os comandos abaixo assumem que voce esta logado como root na VPS. Se estiver
+usando um usuario com sudo, coloque "sudo" na frente dos comandos de sistema
+(apt, ufw, systemctl, usermod, chmod de arquivos do sistema etc.).
+
+Sempre que aparecer:
+
+    SEU-DOMINIO.com
+    SEU-EMAIL@EXEMPLO.COM
+    192.0.2.10
+    SUA-SENHA-FORTE
+
+troque pelos seus dados reais.
+
+O dominio usado nos exemplos deste guia sera:
+
+    iptv.seudominio.com
+
+O IP da VPS sera representado por:
+
+    192.0.2.10
+
+Nunca copie os exemplos literalmente para producao.
+
+
+===============================================================================
+1. O QUE VOCE PRECISA ANTES DE COMECAR
+===============================================================================
+
+[ ] Uma VPS Linux com acesso root ou sudo.
+[ ] O IP publico da VPS.
+[ ] Um dominio registrado (ex.: seudominio.com).
+[ ] Acesso ao painel do registrador/DNS do dominio.
+[ ] Portas 80 e 443 liberadas na VPS e no firewall do provedor.
+[ ] Este projeto em um arquivo nexus-iptv-panel.zip.
+
+Requisitos minimos recomendados:
+
+    - 2 vCPU
+    - 2 GB de RAM
+    - 20 GB de disco
+    - Ubuntu 22.04/24.04 ou Debian 12
+
+O Caddy precisa usar as portas 80 e 443. Nenhum outro Nginx/Apache pode estar
+ocupando essas portas no host.
+
+
+===============================================================================
+2. CONECTAR NA VPS
+===============================================================================
+
+No seu computador, abra o PowerShell/Terminal e rode:
+
+    ssh root@192.0.2.10
+
+Se estiver usando chave SSH:
+
+    ssh -i C:\caminho\sua-chave.pem root@192.0.2.10
+
+Confirme o IP publico dentro da VPS:
+
+    curl -4 ifconfig.me
+
+O resultado deve ser o IP que voce vai cadastrar no DNS.
+
+
+===============================================================================
+3. ATUALIZAR O SISTEMA E INSTALAR PACOTES BASICOS
+===============================================================================
+
+Dentro da VPS, execute:
+
+    apt-get update
+    apt-get upgrade -y
+    apt-get install -y ca-certificates curl gnupg unzip nano ufw dnsutils openssl
+
+Se estiver usando um usuario com sudo, coloque "sudo" na frente dos comandos.
+
+
+===============================================================================
+4. CONFIGURAR O DOMINIO NO REGISTRADOR (DNS)
+===============================================================================
+
+No painel onde voce comprou o dominio, abra a zona DNS e crie:
+
+    Tipo: A
+    Nome: @
+    Valor: 192.0.2.10
+    TTL: 300 ou 3600
+
+    Tipo: A
+    Nome: www
+    Valor: 192.0.2.10
+    TTL: 300 ou 3600
+
+Se for usar um subdominio, por exemplo iptv.seudominio.com:
+
+    Tipo: A
+    Nome: iptv
+    Valor: 192.0.2.10
+    TTL: 300 ou 3600
+
+ATENCAO COM IPv6:
+Se a VPS NAO tiver IPv6, APAGUE qualquer registro AAAA do dominio. Um AAAA
+apontando para um IPv6 inexistente faz o Caddy falhar ao emitir o certificado.
+
+Confira a propagacao:
+
+    dig +short A iptv.seudominio.com
+    dig +short AAAA iptv.seudominio.com
+
+O primeiro comando deve retornar o IP da VPS. O segundo deve retornar vazio se
+nao houver IPv6.
+
+A propagacao pode levar de alguns minutos a algumas horas.
+
+CLOUDFLARE:
+Se o dominio estiver na Cloudflare, deixe o registro como "DNS only" (nuvem
+cinza) durante a primeira instalacao. A nuvem laranja pode bloquear o desafio
+HTTP do Let's Encrypt e impedir o certificado. Depois de emitir o certificado,
+voce pode avaliar o proxy, mas o mais simples e manter DNS only.
+
+NAO continue para o passo 8 enquanto o "dig" nao retornar o IP correto.
+
+
+===============================================================================
+5. LIBERAR AS PORTAS NO FIREWALL
+===============================================================================
+
+Na VPS:
+
+    ufw allow OpenSSH
+    ufw allow 80/tcp
+    ufw allow 443/tcp
+    ufw allow 443/udp
+    ufw enable
+    ufw status
+
+A porta 443/udp e opcional (HTTP/3). As portas 80 e 443 sao obrigatorias.
+
+Tambem abra 80 e 443 no firewall/security group do painel da sua VPS
+(DigitalOcean, AWS, Hetzner, Contabo etc.). O firewall do provedor pode estar
+bloqueando mesmo que o UFW esteja liberado.
+
+Verifique se algo ja esta usando essas portas no host:
+
+    ss -ltnp | grep -E ':80|:443'
+
+Se aparecer Nginx ou Apache do sistema e voce NAO usa esses servicos para outro
+site, pare-os:
+
+    systemctl stop nginx apache2 2>/dev/null
+    systemctl disable nginx apache2 2>/dev/null
+
+Se voce usa esses servicos para outros sites, nao os pare: adapte o proxy para
+encaminhar o dominio ao Caddy ou use outro metodo. O Caddy deste projeto precisa
+ser o dono das portas 80/443.
+
+
+===============================================================================
+6. INSTALAR DOCKER E DOCKER COMPOSE
+===============================================================================
+
+Execute como root (ou com sudo):
+
+    apt-get update
+    apt-get install -y ca-certificates curl gnupg
+    install -m 0755 -d /etc/apt/keyrings
+    curl -fsSL https://download.docker.com/linux/$(. /etc/os-release && echo "$ID")/gpg \
+      | gpg --dearmor --batch --yes -o /etc/apt/keyrings/docker.gpg
+    chmod a+r /etc/apt/keyrings/docker.gpg
+
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/$(. /etc/os-release && echo "$ID") $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
+      > /etc/apt/sources.list.d/docker.list
+
+    apt-get update
+    apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+
+    systemctl enable --now docker
+    docker --version
+    docker compose version
+
+Se voce nao for root, adicione seu usuario ao grupo docker:
+
+    usermod -aG docker $USER
+    newgrp docker
+
+Depois confirme:
+
+    docker run --rm hello-world
+    docker compose version
+
+
+===============================================================================
+7. ENVIAR O PROJETO PARA A VPS
+===============================================================================
+
+No seu computador Windows, envie o ZIP:
+
+    scp C:\caminho\nexus-iptv-panel.zip root@192.0.2.10:/root/
+
+Se estiver no Linux/macOS:
+
+    scp ./nexus-iptv-panel.zip root@192.0.2.10:/root/
+
+Na VPS, extraia para /opt/nexus-iptv:
+
+    mkdir -p /opt/nexus-iptv
+    rm -rf /tmp/nexus-deploy
+    mkdir -p /tmp/nexus-deploy
+    unzip -o /root/nexus-iptv-panel.zip -d /tmp/nexus-deploy
+    cp -a /tmp/nexus-deploy/nexus-iptv-panel/. /opt/nexus-iptv/
+    cd /opt/nexus-iptv
+
+Confira se os arquivos principais existem:
+
+    ls -la
+    ls -la backend frontend
+
+Voce deve ver:
+
+    docker-compose.yml
+    docker-compose.tls.yml
+    Caddyfile
+    .env.example
+    backend/
+    frontend/
+
+Opcional: se o projeto estiver em um repositorio Git, clone em /opt/nexus-iptv
+em vez de enviar o ZIP.
+
+
+===============================================================================
+8. CRIAR O ARQUIVO .env
+===============================================================================
+
+O .env e o arquivo mais importante da instalacao. Ele guarda dominio, senhas e
+chaves. Nunca envie esse arquivo para o GitHub nem compartilhe.
+
+Entre na pasta:
+
+    cd /opt/nexus-iptv
+    cp .env.example .env
+    chmod 600 .env
+
+Gere chaves aleatorias:
+
+    openssl rand -hex 32
+    openssl rand -hex 32
+
+A primeira sera o SECRET_KEY (sessao JWT).
+A segunda sera o PASSWORD_ENCRYPTION_KEY (criptografia das senhas dos clientes).
+
+Abra o arquivo:
+
+    nano .env
+
+Preencha assim (substitua os valores):
+
+---------------------------------------------------------------------------
+APP_PORT=8080
+BIND_ADDRESS=127.0.0.1
+
+SECRET_KEY=COLE_AQUI_A_PRIMEIRA_CHAVE_DE_64_CARACTERES
+ADMIN_USERNAME=admin
+ADMIN_PASSWORD=SUA-SENHA-FORTE-DO-PAINEL
+PASSWORD_ENCRYPTION_KEY=COLE_AQUI_A_SEGUNDA_CHAVE_DE_64_CARACTERES
+
+PUBLIC_BASE_URL=https://iptv.seudominio.com
+STREAM_MODE=redirect
+TIMEZONE=America/Sao_Paulo
+ENVIRONMENT=production
+
+MEDIA_STORAGE_DIR=/data/media
+MAX_MEDIA_UPLOAD_MB=512
+MEDIA_PLAYLIST_USER_AGENT=IPTV Smarters/1.0 (Linux; Android 10) ExoPlayer/2.11.4
+MEDIA_SCHEDULER_ENABLED=true
+
+DOMAIN=iptv.seudominio.com
+ACME_EMAIL=SEU-EMAIL@EXEMPLO.COM
+---------------------------------------------------------------------------
+
+Salve no nano com:
+
+    Ctrl + O
+    Enter
+    Ctrl + X
+
+REGRAS IMPORTANTES:
+
+1. DOMAIN NAO leva "https://", NAO leva barra no final e NAO leva caminho.
+   Correto:   DOMAIN=iptv.seudominio.com
+   Errado:    DOMAIN=https://iptv.seudominio.com/
+   Errado:    DOMAIN=iptv.seudominio.com/login
+
+2. PUBLIC_BASE_URL DEVE levar "https://" e NAO deve ter barra no final.
+   Correto:   PUBLIC_BASE_URL=https://iptv.seudominio.com
+   Errado:    PUBLIC_BASE_URL=https://iptv.seudominio.com/
+
+3. DOMAIN e PUBLIC_BASE_URL devem apontar para o MESMO dominio.
+   E o PUBLIC_BASE_URL que faz o dominio aparecer nos links e nas mensagens
+   de login e de teste.
+
+   No seu painel atual, o dominio e euzika.online. Se estiver reinstalando esse
+   mesmo painel, use:
+
+       DOMAIN=euzika.online
+       PUBLIC_BASE_URL=https://euzika.online
+
+   Se estiver instalando em outro dominio, troque os dois valores pelo novo
+   dominio. Nao misture um dominio no DOMAIN com outro no PUBLIC_BASE_URL.
+
+4. Se PASSWORD_ENCRYPTION_KEY ficar vazia, o sistema usa o SECRET_KEY.
+   Se voce preencher, NUNCA troque depois que houver clientes criados.
+   Guarde uma copia dessa chave em local seguro.
+
+5. O ADMIN_PASSWORD e usado na primeira inicializacao. Depois, troque a senha
+   pelo painel em Configuracoes > Alterar senha.
+
+6. Nao use "docker compose down -v". O "-v" apaga os volumes e pode apagar o
+   banco de dados e as senhas criptografadas dos clientes.
+
+Confira o arquivo sem mostrar os segredos:
+
+    grep -E '^(DOMAIN|PUBLIC_BASE_URL|APP_PORT|BIND_ADDRESS|ENVIRONMENT)=' .env
+
+Se o dominio tiver www e voce quiser usar www como principal, use:
+
+    DOMAIN=www.seudominio.com
+    PUBLIC_BASE_URL=https://www.seudominio.com
+
+E ajuste o Caddyfile para atender os dois nomes, se necessario.
+
+
+===============================================================================
+9. SUBIR O PAINEL COM HTTPS
+===============================================================================
+
+Com o DNS ja apontando para a VPS e as portas liberadas:
+
+    cd /opt/nexus-iptv
+    docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d --build
+
+Esse comando:
+
+    - constroi backend e frontend;
+    - inicia o backend e o banco SQLite;
+    - inicia o frontend;
+    - inicia o Caddy nas portas 80/443;
+    - solicita o certificado Let's Encrypt para o DOMAIN;
+    - redireciona HTTP para HTTPS.
+
+A primeira emissao pode levar de 30 a 90 segundos.
+
+Acompanhe a criacao do certificado:
+
+    docker compose -f docker-compose.yml -f docker-compose.tls.yml logs -f caddy
+
+Procure mensagens como:
+
+    certificate obtained successfully
+    serving initial configuration
+
+Pare o "logs -f" com Ctrl + C.
+
+
+===============================================================================
+10. VERIFICAR SE SUBIU CORRETAMENTE
+===============================================================================
+
+Ver containers:
+
+    docker compose -f docker-compose.yml -f docker-compose.tls.yml ps
+
+Todos devem estar "Up" e o backend/frontend "healthy".
+
+Teste a API:
+
+    curl -fsS https://iptv.seudominio.com/api/health
+
+Resposta esperada:
+
+    {"status":"ok","version":"1.6.1"}
+
+Teste o redirecionamento HTTP para HTTPS:
+
+    curl -I http://iptv.seudominio.com
+
+Deve retornar 308 para https://iptv.seudominio.com.
+
+Teste o HTTPS:
+
+    curl -I https://iptv.seudominio.com
+
+Deve retornar 200.
+
+Ver logs se algo falhar:
+
+    docker compose -f docker-compose.yml -f docker-compose.tls.yml logs --tail=100 backend
+    docker compose -f docker-compose.yml -f docker-compose.tls.yml logs --tail=100 frontend
+    docker compose -f docker-compose.yml -f docker-compose.tls.yml logs --tail=100 caddy
+
+
+===============================================================================
+11. PRIMEIRO ACESSO AO PAINEL
+===============================================================================
+
+Abra no navegador:
+
+    https://iptv.seudominio.com/login
+
+Entre com:
+
+    Usuario: valor de ADMIN_USERNAME no .env (padrao: admin)
+    Senha: valor de ADMIN_PASSWORD no .env
+
+Depois de entrar, va em:
+
+    Configuracoes > Alterar senha
+
+Troque a senha inicial por uma senha forte e exclusiva.
+
+Se voce mudar ADMIN_PASSWORD no .env depois, isso NAO altera automaticamente a
+senha de um admin que ja existe. Use a tela Configuracoes para trocar.
+
+
+===============================================================================
+12. ONDE O DOMINIO APARECE AO CRIAR LOGIN OU TESTE
+===============================================================================
+
+O dominio NAO e digitado em cada cliente. Ele e global e vem do .env:
+
+    PUBLIC_BASE_URL=https://iptv.seudominio.com
+
+Se estiver usando o dominio atual euzika.online, o valor sera:
+
+    PUBLIC_BASE_URL=https://euzika.online
+
+E o campo "Servidor" no modal mostrara exatamente https://euzika.online.
+
+Esse valor alimenta:
+
+    - o campo "Servidor" no modal de credenciais;
+    - a mensagem pronta para enviar ao cliente;
+    - o link da playlist M3U;
+    - o link do player_api.php;
+    - o link do XMLTV;
+    - o texto de configuracao do XCIPTV/IPTV Smarters.
+
+Exemplo de mensagem gerada para um cliente normal:
+
+    Ola, Joao! Seu acesso a IPTV esta pronto.
+
+    DADOS DE ACESSO
+    Servidor: https://iptv.seudominio.com
+    Usuario: user_abc123
+    Senha: ********
+    Vencimento: 31/12/2026
+    Conexoes simultaneas: 1
+    Plano: Acesso total
+
+Exemplo para um teste:
+
+    Ola, Teste! Seu teste de IPTV esta pronto.
+
+    DADOS DE ACESSO
+    Servidor: https://iptv.seudominio.com
+    Usuario: trial_abc123
+    Senha: ********
+    Valido ate: 28/11/2026, 23:30
+    Conexoes simultaneas: 1
+    Plano: Acesso total
+
+    Este e um acesso de teste. Apos o vencimento, o acesso sera encerrado.
+
+COMO CRIAR UM CLIENTE NORMAL:
+
+    1. Abra Clientes.
+    2. Clique em "Novo cliente".
+    3. Preencha nome, usuario, senha, vencimento e bouquets.
+    4. Salve.
+    5. O modal "Credenciais de acesso" abre automaticamente.
+    6. Confira o campo "Servidor". Ele deve mostrar https://iptv.seudominio.com.
+    7. Copie a mensagem pronta e envie ao cliente.
+
+COMO CRIAR UM TESTE:
+
+    1. Abra Clientes.
+    2. Clique em "Criar teste", ao lado de "Novo cliente".
+    3. Escolha a duracao (0,5h ate 6h).
+    4. Escolha os bouquets (opcional).
+    5. Clique em "Criar teste".
+    6. O modal de credenciais abre com "Valido ate" e o servidor preenchido.
+    7. Copie a mensagem e envie.
+
+NO XCIPTV / IPTV SMARTERS:
+
+    Escolha Xtream Codes API e informe:
+
+        Servidor: https://iptv.seudominio.com
+        Usuario: usuario mostrado no modal
+        Senha: senha mostrada no modal
+
+    Se o aplicativo pedir apenas a lista M3U, use o link "Playlist M3U" do modal.
+
+IMPORTANTE:
+Se o modal mostrar outro dominio, algum IP ou "localhost", o PUBLIC_BASE_URL
+esta errado. Corrija o .env e reinicie o backend:
+
+    cd /opt/nexus-iptv
+    nano .env
+    # ajuste PUBLIC_BASE_URL=https://iptv.seudominio.com
+    docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d backend
+
+Os links sao gerados novamente a cada abertura do modal. Mensagens ja enviadas
+com o dominio antigo nao sao alteradas; gere e envie novamente.
+
+
+===============================================================================
+13. TROCAR OU CORRIGIR O DOMINIO DEPOIS
+===============================================================================
+
+Se voce instalou com um dominio e depois mudou para outro:
+
+1. Atualize o DNS do novo dominio para o IP da VPS.
+2. Confira:
+
+       dig +short A novo-dominio.com
+
+3. Edite o .env:
+
+       cd /opt/nexus-iptv
+       nano .env
+
+   Ajuste:
+
+       DOMAIN=novo-dominio.com
+       PUBLIC_BASE_URL=https://novo-dominio.com
+       ACME_EMAIL=seu-email@exemplo.com
+
+4. Recrie os containers:
+
+       docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d --build
+
+5. Aguarde o novo certificado:
+
+       docker compose -f docker-compose.yml -f docker-compose.tls.yml logs -f caddy
+
+6. Abra o painel no novo dominio e confira o modal de um cliente/teste.
+
+Os clientes e senhas existentes continuam no banco. O que muda e o endereco
+publico usado nos novos links.
+
+
+===============================================================================
+14. ATUALIZAR O PAINEL SEM PERDER DADOS
+===============================================================================
+
+Antes de atualizar, faca backup (passo 15).
+
+Envie o novo nexus-iptv-panel.zip para a VPS e rode:
+
+    cd /opt/nexus-iptv
+    rm -rf /tmp/nexus-deploy
+    mkdir -p /tmp/nexus-deploy
+    unzip -o /root/nexus-iptv-panel.zip -d /tmp/nexus-deploy
+    cp -a /tmp/nexus-deploy/nexus-iptv-panel/. /opt/nexus-iptv/
+    docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d --build
+
+Nao use "docker compose down -v". O volume com o banco fica preservado.
+
+As migracoes de banco necessarias rodam automaticamente na inicializacao do
+backend.
+
+Se algo der errado, veja os logs:
+
+    docker compose -f docker-compose.yml -f docker-compose.tls.yml logs --tail=200 backend
+
+
+===============================================================================
+15. BACKUP
+===============================================================================
+
+Backup do banco SQLite:
+
+    cd /opt/nexus-iptv
+    docker compose -f docker-compose.yml -f docker-compose.tls.yml stop backend
+    docker run --rm \
+      -v nexus-iptv_iptv-data:/data \
+      -v "$PWD:/backup" \
+      alpine tar czf /backup/nexus-iptv-$(date +%F).tar.gz -C /data .
+    docker compose -f docker-compose.yml -f docker-compose.tls.yml start backend
+
+Confira o nome do volume se o projeto tiver outro nome:
+
+    docker volume ls | grep iptv
+
+Backup do .env:
+
+    cp /opt/nexus-iptv/.env /root/nexus-iptv-env-$(date +%F).bak
+    chmod 600 /root/nexus-iptv-env-*.bak
+
+Guarde tambem uma copia do PASSWORD_ENCRYPTION_KEY. Sem ela, as senhas dos
+clientes nao podem ser descriptografadas.
+
+Se usar PostgreSQL, o backup e diferente; consulte o README do projeto.
+
+
+===============================================================================
+16. PROBLEMAS COMUNS E SOLUCOES
+===============================================================================
+
+PROBLEMA: o Caddy nao emite o certificado.
+
+Verifique:
+
+    dig +short A iptv.seudominio.com
+    curl -I http://iptv.seudominio.com
+    ss -ltnp | grep -E ':80|:443'
+    docker compose -f docker-compose.yml -f docker-compose.tls.yml logs --tail=100 caddy
+
+Causas comuns:
+
+    - DNS ainda nao propagou;
+    - AAAA apontando para IPv6 errado;
+    - porta 80 bloqueada no firewall do provedor;
+    - Cloudflare com proxy laranja;
+    - outro Nginx/Apache usando 80/443;
+    - DOMAIN escrito com https:// ou barra no final.
+
+PROBLEMA: 502 Bad Gateway.
+
+    docker compose -f docker-compose.yml -f docker-compose.tls.yml ps
+    docker compose -f docker-compose.yml -f docker-compose.tls.yml logs --tail=100 backend
+    docker compose -f docker-compose.yml -f docker-compose.tls.yml logs --tail=100 frontend
+
+O frontend depende do backend estar healthy.
+
+PROBLEMA: o painel abre, mas o modal mostra IP ou localhost.
+
+Corrija PUBLIC_BASE_URL no .env e reinicie:
+
+    docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d backend
+
+PROBLEMA: o cliente/teste nao reproduz.
+
+Confira:
+
+    - o Servidor no modal;
+    - usuario e senha;
+    - se o cliente esta ativo e dentro da validade;
+    - se o bouquet libera o canal;
+    - se o provedor da lista esta online;
+    - logs em Logs de acesso.
+
+Para filmes/series, confirme que a fonte M3U foi sincronizada em Filmes e Series.
+
+PROBLEMA: "permission denied" ao rodar docker.
+
+Use sudo ou entre no grupo docker:
+
+    usermod -aG docker $USER
+    newgrp docker
+
+PROBLEMA: quero ver os logs de acesso.
+
+No painel:
+
+    Logs de acesso
+
+Ou:
+
+    docker compose -f docker-compose.yml -f docker-compose.tls.yml logs --tail=200 backend
+
+
+===============================================================================
+17. CHECKLIST FINAL
+===============================================================================
+
+[ ] DNS A do dominio aponta para o IP da VPS.
+[ ] Nao existe AAAA incorreto.
+[ ] Portas 80 e 443 liberadas no UFW e no provedor.
+[ ] Nenhum outro servico usa 80/443.
+[ ] Docker e Docker Compose instalados.
+[ ] Projeto em /opt/nexus-iptv.
+[ ] .env criado, com chmod 600.
+[ ] SECRET_KEY forte e unica.
+[ ] PASSWORD_ENCRYPTION_KEY forte e guardada.
+[ ] ADMIN_PASSWORD forte; senha trocada apos o primeiro login.
+[ ] DOMAIN sem https:// e sem barra final.
+[ ] PUBLIC_BASE_URL com https:// e sem barra final.
+[ ] DOMAIN e PUBLIC_BASE_URL usam o mesmo host.
+[ ] docker compose com TLS esta Up e healthy.
+[ ] https://SEU-DOMINIO/api/health retorna {"status":"ok"}.
+[ ] Login abre em https://SEU-DOMINIO/login.
+[ ] Modal de cliente/teste mostra o dominio correto em "Servidor".
+[ ] Backup do banco e do .env configurado.
+
+
+===============================================================================
+18. REFERENCIA RAPIDA DE COMANDOS
+===============================================================================
+
+Entrar na pasta:
+
+    cd /opt/nexus-iptv
+
+Subir/atualizar:
+
+    docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d --build
+
+Ver status:
+
+    docker compose -f docker-compose.yml -f docker-compose.tls.yml ps
+
+Ver logs:
+
+    docker compose -f docker-compose.yml -f docker-compose.tls.yml logs -f backend
+    docker compose -f docker-compose.yml -f docker-compose.tls.yml logs -f caddy
+
+Reiniciar apenas o backend depois de mudar o .env:
+
+    docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d backend
+
+Parar sem apagar dados:
+
+    docker compose -f docker-compose.yml -f docker-compose.tls.yml stop
+
+Iniciar novamente:
+
+    docker compose -f docker-compose.yml -f docker-compose.tls.yml start
+
+NUNCA use:
+
+    docker compose down -v
+
+Isso remove os volumes e pode apagar o banco de dados.
+
+Testar API:
+
+    curl -fsS https://SEU-DOMINIO/api/health
+
+Testar HTTP -> HTTPS:
+
+    curl -I http://SEU-DOMINIO
+
+Testar certificado:
+
+    curl -I https://SEU-DOMINIO
+
+
+===============================================================================
+FIM DO GUIA
+===============================================================================

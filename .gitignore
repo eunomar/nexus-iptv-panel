@@ -1,0 +1,42 @@
+# Secrets / local env
+.env
+.env.*
+!.env.example
+!backend/.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.python-packages/
+.pip-cache/
+.pipcache2/
+.pytest_cache/
+.coverage
+htmlcov/
+backend/data/
+backend/tests/.testdata/
+pytest-cache-files-*
+.piptmp*/
+.tmp/
+
+# Node / frontend
+node_modules/
+npm-debug.log*
+.npm-cache/
+.npm-tmp/
+frontend/dist/
+frontend/.env
+frontend/.env.*
+
+# Test artifacts / local scratch
+testdata/
+.acl-reports/
+.wheels/
+.permtest/
+*.log
+*.m3u8
+*-debug.png
+data/
+nexus-iptv-panel.zip
+.install-test.sh

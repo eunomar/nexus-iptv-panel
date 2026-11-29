@@ -1,0 +1,38 @@
+# HTTPS automático com Caddy + Let's Encrypt.
+#
+# Uso:
+#   docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d --build
+#
+# Requisitos no .env:
+#   APP_PORT=8080
+#   BIND_ADDRESS=127.0.0.1
+#   DOMAIN=euzika.online
+#   ACME_EMAIL=seu@email.com
+#
+# O Caddy precisa ser o único serviço publicando 80/443. O painel fica acessível
+# apenas em 127.0.0.1:8080 e o proxy externo cuida do TLS.
+
+services:
+  caddy:
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    depends_on:
+      frontend:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${DOMAIN:?Defina DOMAIN no arquivo .env}
+      ACME_EMAIL: ${ACME_EMAIL:-admin@localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  caddy-data:
+  caddy-config:
