@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "Nexus IPTV"
-    app_version: str = "1.6.1"
+    app_version: str = "1.6.2"
     environment: str = "development"
     debug: bool = False
 

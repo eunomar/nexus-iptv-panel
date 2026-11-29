@@ -96,14 +96,14 @@ containers, o instalador tenta fazer um backup SQLite em `/data`.
 3. Crie uma tag de release, por exemplo:
 
    ```bash
-   git tag v1.6.1
-   git push origin v1.6.1
+   git tag v1.6.2
+   git push origin v1.6.2
    ```
 
 4. O workflow `.github/workflows/release.yml` irá:
    - rodar o build das imagens;
-   - publicar `ghcr.io/eunomar/nexus-iptv-backend:v1.6.1`;
-   - publicar `ghcr.io/eunomar/nexus-iptv-frontend:v1.6.1`;
+   - publicar `ghcr.io/eunomar/nexus-iptv-backend:v1.6.2`;
+   - publicar `ghcr.io/eunomar/nexus-iptv-frontend:v1.6.2`;
    - gerar o asset `install.sh` com repositório e versão já preenchidos;
    - criar a release no GitHub.
 
@@ -143,11 +143,11 @@ evolução separada.
 
 ## Imagens e versões
 
-O `install.sh` usa a tag da própria release. Exemplo para `v1.6.1`:
+O `install.sh` usa a tag da própria release. Exemplo para `v1.6.2`:
 
 ```text
-ghcr.io/eunomar/nexus-iptv-backend:v1.6.1
-ghcr.io/eunomar/nexus-iptv-frontend:v1.6.1
+ghcr.io/eunomar/nexus-iptv-backend:v1.6.2
+ghcr.io/eunomar/nexus-iptv-frontend:v1.6.2
 ```
 
 As imagens também recebem `latest`. O instalador não compila nada na VPS.

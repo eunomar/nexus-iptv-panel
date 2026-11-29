@@ -8,8 +8,8 @@
 #
 set -Eeuo pipefail
 
-REPO_SLUG="${NEXUS_REPO_SLUG:-__REPO_SLUG__}"
-VERSION="${NEXUS_VERSION:-__VERSION__}"
+REPO_SLUG="${NEXUS_REPO_SLUG:-eunomar/nexus-iptv-panel}"
+VERSION="${NEXUS_VERSION:-v1.6.2}"
 INSTALL_DIR="${NEXUS_INSTALL_DIR:-/opt/nexus-iptv}"
 DOMAIN="${NEXUS_DOMAIN:-}"
 ACME_EMAIL="${NEXUS_ACME_EMAIL:-}"
@@ -54,8 +54,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ $EUID -eq 0 ]] || die "Execute como root: sudo bash install.sh --domain SEU-DOMINIO"
-[[ "$REPO_SLUG" != "__REPO_SLUG__" ]] || die "Este install.sh é o modelo do repositório. Baixe o install.sh do asset da release."
-[[ "$VERSION" != "__VERSION__" ]] || die "Versão não definida. Baixe o install.sh do asset da release."
+[[ "$REPO_SLUG" != "__REPO_SLUG__" ]] || REPO_SLUG="eunomar/nexus-iptv-panel"
+[[ "$VERSION" != "__VERSION__" ]] || VERSION="v1.6.2"
 
 if [[ -z "$DOMAIN" ]]; then
   printf 'Informe o domínio já apontado para esta VPS (ex.: iptv.seudominio.com): '
