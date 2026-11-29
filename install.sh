@@ -9,7 +9,7 @@
 set -Eeuo pipefail
 
 REPO_SLUG="${NEXUS_REPO_SLUG:-eunomar/nexus-iptv-panel}"
-VERSION="${NEXUS_VERSION:-v1.6.3}"
+RELEASE_VERSION="${NEXUS_VERSION:-v1.6.3}"
 INSTALL_DIR="${NEXUS_INSTALL_DIR:-/opt/nexus-iptv}"
 DOMAIN="${NEXUS_DOMAIN:-}"
 ACME_EMAIL="${NEXUS_ACME_EMAIL:-}"
@@ -55,7 +55,7 @@ done
 
 [[ $EUID -eq 0 ]] || die "Execute como root: sudo bash install.sh --domain SEU-DOMINIO"
 [[ "$REPO_SLUG" != "__REPO_SLUG__" ]] || REPO_SLUG="eunomar/nexus-iptv-panel"
-[[ "$VERSION" != "__VERSION__" ]] || VERSION="v1.6.3"
+[[ "$RELEASE_VERSION" != "__VERSION__" ]] || RELEASE_VERSION="v1.6.3"
 
 if [[ -z "$DOMAIN" ]]; then
   printf 'Informe o domínio já apontado para esta VPS (ex.: iptv.seudominio.com): '
@@ -67,7 +67,7 @@ DOMAIN="${DOMAIN#http://}"; DOMAIN="${DOMAIN#https://}"; DOMAIN="${DOMAIN%%/*}";
 EMAIL_RE='^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$'
 [[ "$ACME_EMAIL" =~ $EMAIL_RE ]] || die "E-mail ACME inválido: $ACME_EMAIL"
 
-info "Versão: $VERSION"
+info "Versão: $RELEASE_VERSION"
 info "Domínio: $DOMAIN"
 info "Diretório: $INSTALL_DIR"
 
@@ -263,8 +263,8 @@ fi
 
 OWNER="${REPO_SLUG%%/*}"
 OWNER="${OWNER,,}"
-BACKEND_IMAGE="ghcr.io/${OWNER}/nexus-iptv-backend:${VERSION}"
-FRONTEND_IMAGE="ghcr.io/${OWNER}/nexus-iptv-frontend:${VERSION}"
+BACKEND_IMAGE="ghcr.io/${OWNER}/nexus-iptv-backend:${RELEASE_VERSION}"
+FRONTEND_IMAGE="ghcr.io/${OWNER}/nexus-iptv-frontend:${RELEASE_VERSION}"
 
 if [[ $UPGRADE -eq 1 && -f "$INSTALL_DIR/.env" ]]; then
   info "Atualizando instalação existente; .env e volumes serão preservados."
@@ -283,7 +283,7 @@ if [[ $UPGRADE -eq 1 && -f "$INSTALL_DIR/.env" ]]; then
   chmod 600 "$INSTALL_DIR/.env"
   # Backup antes de migrations.
   if docker compose --env-file "$INSTALL_DIR/.env" -f "$INSTALL_DIR/docker-compose.ghcr.yml" ps --status running backend --quiet 2>/dev/null | grep -q .; then
-    BACKUP="/data/iptv.db.pre-${VERSION}-$(date +%Y%m%d%H%M%S)"
+    BACKUP="/data/iptv.db.pre-${RELEASE_VERSION}-$(date +%Y%m%d%H%M%S)"
     docker compose --env-file "$INSTALL_DIR/.env" -f "$INSTALL_DIR/docker-compose.ghcr.yml" exec -T backend \
       python -c "import sqlite3; s=sqlite3.connect('/data/iptv.db'); d=sqlite3.connect('$BACKUP'); s.backup(d); d.close(); s.close(); print('$BACKUP')" \
       2>/dev/null || warn "Não foi possível criar o backup automático; verifique o volume /data."
@@ -334,7 +334,7 @@ if ! "${COMPOSE[@]}" pull; then
 ${RED}Falha ao baixar as imagens do GHCR.${NC}
 O proprietário do repositório precisa tornar os pacotes públicos:
   GitHub → Packages → nexus-iptv-backend/frontend → Package settings → Public.
-Verifique também a tag $VERSION.
+Verifique também a tag $RELEASE_VERSION.
 EOF
   exit 1
 fi
